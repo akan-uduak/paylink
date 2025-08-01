@@ -401,3 +401,63 @@
     )
   )
 )
+
+;; Mark expired payment request (public function)
+(define-public (expire-payment-tag (tag-id uint))
+  (let ((tag-data (unwrap! (map-get? payment-tags { id: tag-id }) (err ERR-NOT-FOUND))))
+    (begin
+      ;; Input validation
+      (asserts! (> tag-id u0) (err ERR-INVALID-AMOUNT))
+      (asserts! (<= tag-id (var-get tag-counter)) (err ERR-NOT-FOUND))
+      
+      ;; State and expiration validation
+      (asserts! (is-eq (get state tag-data) STATE-PENDING) (err ERR-NOT-PENDING))
+      (asserts! (is-tag-expired (get expires-at tag-data)) (err ERR-EXPIRED))
+      
+      ;; Update payment request state
+      (map-set payment-tags { id: tag-id }
+        (merge tag-data { state: STATE-EXPIRED })
+      )
+      
+      ;; Update protocol metrics
+      (increment-stat "tags-expired")
+      
+      ;; Broadcast expiration event
+      (print {
+        event: "payment-tag-expired",
+        tag-id: tag-id,
+        expired-by: tx-sender,
+      })
+      
+      (ok tag-id)
+    )
+  )
+)
+
+;; ADMINISTRATIVE FUNCTIONS
+
+;; Emergency protocol pause toggle (deployer exclusive)
+(define-public (toggle-contract-pause)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-DEPLOYER) (err ERR-UNAUTHORIZED))
+    (var-set contract-paused (not (var-get contract-paused)))
+    
+    (print {
+      event: "contract-pause-toggled",
+      paused: (var-get contract-paused),
+    })
+    
+    (ok (var-get contract-paused))
+  )
+)
+
+;; Retrieve protocol information and statistics
+(define-read-only (get-contract-info)
+  (ok {
+    name: "PayLink Protocol",
+    version: "1.0.0",
+    deployer: CONTRACT-DEPLOYER,
+    total-tags: (var-get tag-counter),
+    paused: (var-get contract-paused),
+  })
+)
